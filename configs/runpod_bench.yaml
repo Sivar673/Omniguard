@@ -1,0 +1,23 @@
+# 4 local RTSP streams served by MediaMTX (used by scripts/runpod/run_all.sh).
+streams:
+  - {id: cam1, url: "rtsp://127.0.0.1:8554/cam1"}
+  - {id: cam2, url: "rtsp://127.0.0.1:8554/cam2"}
+  - {id: cam3, url: "rtsp://127.0.0.1:8554/cam3"}
+  - {id: cam4, url: "rtsp://127.0.0.1:8554/cam4"}
+detector:
+  device: cuda:0
+  imgsz: 640
+  conf: 0.35
+  half: true
+max_batch: 4
+vlm:
+  enabled: true
+  endpoint: https://ai.api.nvidia.com/v1/vlm/nvidia/vila
+  model: nvidia/vila
+reasoning:
+  enabled: true
+  endpoint: https://integrate.api.nvidia.com/v1/chat/completions
+  model: nvidia/nemotron-3-nano-30b-a3b
+output:
+  incident_log: outputs/run/bench_full_incidents.jsonl
+  stats_interval_s: 10

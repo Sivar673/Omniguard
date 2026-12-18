@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+runs/
+outputs/
+weights/
+*.pt
+*.engine
+*.onnx
+data/clips/
+.env
+tools/bin/
+data/

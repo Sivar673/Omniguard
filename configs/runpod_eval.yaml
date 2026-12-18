@@ -1,0 +1,23 @@
+# Offline clip evaluation on the RunPod GPU (used by scripts/runpod/run_all.sh).
+detector:
+  device: cuda:0
+  imgsz: 640
+  conf: 0.35
+  half: true
+rules:
+  window: 8
+  hits: 5
+vlm:
+  enabled: true
+  endpoint: https://ai.api.nvidia.com/v1/vlm/nvidia/vila
+  model: nvidia/vila
+  clip_frames: 6
+  clip_seconds: 3.0
+reasoning:
+  enabled: false
+  endpoint: https://integrate.api.nvidia.com/v1/chat/completions
+  model: nvidia/nemotron-3-nano-30b-a3b
+  # Eval clips put 2 s of black between images; closing incidents after 1 s keeps
+  # neighbouring images from merging into one incident.
+  close_after_s: 1.0
+  min_observations: 3

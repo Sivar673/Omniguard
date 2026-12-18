@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "omniguard"
+version = "0.1.0"
+description = "Warehouse video safety agent: multi-stream RTSP ingestion, YOLO + vision-language verification, and a Nemotron reasoning loop that writes timestamped incident logs."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+  "numpy>=1.24",
+  "opencv-python-headless>=4.8",
+  "pyyaml>=6.0",
+  "pydantic>=2.5",
+  "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+gpu = ["torch>=2.2", "ultralytics>=8.3"]
+trt = ["tensorrt>=10.0"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+omniguard = "omniguard.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["omniguard*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

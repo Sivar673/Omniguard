@@ -1,0 +1,56 @@
+# OmniGuard default config. Copy and edit for your site.
+streams:
+  - id: dock_a
+    url: rtsp://localhost:8554/cam1
+    aisle_zones:  # normalized polygon(s) of the walkway floor in this camera view
+      - [[0.35, 1.0], [0.45, 0.45], [0.55, 0.45], [0.65, 1.0]]
+  - id: aisle_3
+    url: rtsp://localhost:8554/cam2
+    aisle_zones:
+      - [[0.30, 1.0], [0.44, 0.40], [0.56, 0.40], [0.70, 1.0]]
+  - id: aisle_7
+    url: rtsp://localhost:8554/cam3
+  - id: loading_bay
+    url: rtsp://localhost:8554/cam4
+
+detector:
+  weights: weights/omniguard_yolov8s.engine   # or the .pt; export with `omniguard export-trt`
+  device: cuda:0
+  imgsz: 640
+  conf: 0.35
+  half: true
+
+max_batch: 4   # one batch = one frame from each of the 4 streams
+
+rules:
+  required_ppe: [helmet, vest]
+  obstacle_labels: [pallet, box, spill, debris]
+  forklift_proximity: 0.6
+  window: 8
+  hits: 5
+
+vlm:   # NVIDIA VILA via NIM, called only for flagged event clips
+  enabled: true
+  endpoint: https://ai.api.nvidia.com/v1/vlm/nvidia/vila
+  # self-hosted NIM: endpoint: http://localhost:8001/v1/chat/completions
+  model: nvidia/vila
+  api_key_env: NVIDIA_API_KEY
+  clip_frames: 6
+  clip_seconds: 3.0
+  verify_cooldown_s: 10
+
+reasoning:   # Nemotron via NIM
+  enabled: true
+  endpoint: https://integrate.api.nvidia.com/v1/chat/completions
+  # self-hosted NIM: endpoint: http://localhost:8002/v1/chat/completions
+  model: nvidia/nemotron-3-nano-30b-a3b
+  api_key_env: NVIDIA_API_KEY
+  close_after_s: 6
+  min_observations: 3
+
+output:
+  incident_log: outputs/incidents.jsonl
+  detections_log: outputs/violations.jsonl
+  webhook_url: null
+  annotated_dir: null
+  stats_interval_s: 5

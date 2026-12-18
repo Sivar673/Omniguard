@@ -1,0 +1,42 @@
+# Local test rig: 4 simulated RTSP cameras from video files + optional self-hosted NIMs.
+#   1. Put four clips in ./clips/cam1.mp4 ... cam4.mp4
+#   2. docker compose -f deploy/docker-compose.yml up rtsp cams
+#   3. omniguard run --config configs/default.yaml
+# NIM image names/tags below are placeholders; check NGC (nvcr.io/nim/...) for the current ones.
+services:
+  rtsp:
+    image: bluenviron/mediamtx:latest
+    ports: ["8554:8554"]
+
+  cams:
+    image: linuxserver/ffmpeg:latest
+    depends_on: [rtsp]
+    volumes: ["../clips:/clips:ro"]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for i in 1 2 3 4; do
+          ffmpeg -re -stream_loop -1 -i /clips/cam$$i.mp4 -c:v libx264 -preset veryfast -tune zerolatency \
+                 -an -f rtsp -rtsp_transport tcp rtsp://rtsp:8554/cam$$i &
+        done
+        wait
+
+  vila:
+    profiles: ["nim"]
+    image: nvcr.io/nim/nvidia/vila:latest   # placeholder tag
+    environment: ["NGC_API_KEY=${NGC_API_KEY}"]
+    ports: ["8001:8000"]
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+
+  nemotron:
+    profiles: ["nim"]
+    image: nvcr.io/nim/nvidia/nemotron-3-nano-30b-a3b:latest   # placeholder tag
+    environment: ["NGC_API_KEY=${NGC_API_KEY}"]
+    ports: ["8002:8000"]
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
