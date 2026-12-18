@@ -62,23 +62,23 @@ class RulesConfig(BaseModel):
 
 
 class VLMConfig(BaseModel):
-    """Stage 2: NVIDIA VILA (via NIM) verifies flagged event clips.
+    """Stage 2: a vision-language model (via NIM) verifies flagged event clips.
 
-    `endpoint` is the full chat URL. Hosted VILA on build.nvidia.com uses
-    https://ai.api.nvidia.com/v1/vlm/nvidia/vila ; a self-hosted VILA NIM uses
-    http://<host>:8000/v1/chat/completions .
+    `endpoint` is the full chat URL. NVIDIA retired hosted VILA on build.nvidia.com
+    in 2026, so the default is the hosted Nemotron Nano 12B v2 VL. A self-hosted
+    VILA NIM works too: endpoint http://<host>:8000/v1/chat/completions .
     """
 
     enabled: bool = True
-    endpoint: str = "https://ai.api.nvidia.com/v1/vlm/nvidia/vila"
-    model: str = "nvidia/vila"
+    endpoint: str = "https://integrate.api.nvidia.com/v1/chat/completions"
+    model: str = "nvidia/nemotron-nano-12b-v2-vl"
     api_key_env: str = "NVIDIA_API_KEY"
     timeout_s: float = 30.0
     max_workers: int = 4
     verify_cooldown_s: float = 10.0  # re-verify the same track/kind at most this often
     crop_padding: float = 0.35
     # Event clip sent to VILA: `clip_frames` frames spread over the last `clip_seconds`.
-    clip_frames: int = 6
+    clip_frames: int = 4  # hosted VL models accept ~4-5 images per request
     clip_seconds: float = 3.0
     # Hosted NIM rejects inline images above ~180 KB, so keep them small.
     jpeg_quality: int = 80
@@ -120,6 +120,19 @@ class Config(BaseModel):
     max_batch: int = 4
 
 
+_ENV_OVERRIDES = {
+    "OMNIGUARD_VLM_MODEL": ("vlm", "model"),
+    "OMNIGUARD_VLM_ENDPOINT": ("vlm", "endpoint"),
+    "OMNIGUARD_REASONING_MODEL": ("reasoning", "model"),
+    "OMNIGUARD_REASONING_ENDPOINT": ("reasoning", "endpoint"),
+}
+
+
 def load_config(path: str | os.PathLike) -> Config:
     data = yaml.safe_load(Path(path).read_text()) or {}
-    return Config.model_validate(data)
+    cfg = Config.model_validate(data)
+    # Hosted model IDs change; let the environment override them without editing YAML.
+    for env, (section, field) in _ENV_OVERRIDES.items():
+        if os.environ.get(env):
+            setattr(getattr(cfg, section), field, os.environ[env])
+    return cfg

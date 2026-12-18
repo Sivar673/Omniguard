@@ -12,8 +12,8 @@ detector:
 max_batch: 4
 vlm:
   enabled: true
-  endpoint: https://ai.api.nvidia.com/v1/vlm/nvidia/vila
-  model: nvidia/vila
+  endpoint: https://integrate.api.nvidia.com/v1/chat/completions
+  model: nvidia/nemotron-nano-12b-v2-vl
 reasoning:
   enabled: true
   endpoint: https://integrate.api.nvidia.com/v1/chat/completions

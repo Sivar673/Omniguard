@@ -84,3 +84,23 @@ def test_reasoner_accepts_plain_json(fake_chat):
 def test_extract_json():
     assert extract_json('noise {"a": {"b": 1}} tail') == {"a": {"b": 1}}
     assert extract_json("nothing") is None
+
+
+def test_reasoner_falls_back_to_no_tools_on_400():
+    import httpx
+
+    agg, inc = _closed_incident()
+
+    class NoTools:
+        def __init__(self):
+            self.calls = 0
+
+        def chat(self, messages, tools=None, **kw):
+            self.calls += 1
+            if tools:
+                req = httpx.Request("POST", "http://x")
+                raise httpx.HTTPStatusError("bad", request=req, response=httpx.Response(400, request=req))
+            return {"content": '{"title":"t","severity":"low","summary":"s","recommended_action":"a"}'}
+
+    out = IncidentReasoner(ReasoningConfig(), agg, client=NoTools()).summarize(inc)
+    assert out.reasoning_source == "nemotron" and out.severity == "low"

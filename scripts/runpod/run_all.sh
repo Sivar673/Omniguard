@@ -36,6 +36,8 @@ mkdir -p "$RUN_DIR"
 exec > >(tee -a "$RUN_DIR/run.log") 2>&1
 
 step() { echo; echo "=== [$(date +%H:%M:%S)] $* ==="; }
+# Resumable: a step whose output file already exists is skipped. Delete the file (or RUN_DIR) to redo it.
+have() { if [[ -s "$1" ]]; then echo "skip (already done): $1"; return 0; fi; return 1; }
 PIDS=()
 cleanup() { for p in "${PIDS[@]:-}"; do kill "$p" 2>/dev/null || true; done; }
 trap cleanup EXIT
@@ -57,8 +59,14 @@ python -m pip install -q -e ".[gpu,dev]"
 python -m pytest -q
 
 if [[ -z "${SKIP_NIM:-}" ]]; then
-  step "2/8 check NVIDIA API key against VILA and Nemotron"
-  omniguard check-nim --config configs/runpod_bench.yaml
+  step "2/8 find working vision-language and Nemotron models for this API key"
+  if ! have "$RUN_DIR/nim_models.env"; then
+    omniguard check-nim --config configs/runpod_bench.yaml --write-env "$RUN_DIR/nim_models.env.tmp"
+    mv "$RUN_DIR/nim_models.env.tmp" "$RUN_DIR/nim_models.env"
+  fi
+  # shellcheck disable=SC1091
+  source "$RUN_DIR/nim_models.env"
+  cat "$RUN_DIR/nim_models.env"
 fi
 
 step "3/8 prepare data"
@@ -71,31 +79,36 @@ BASE_W=runs/omniguard/baseline/weights/best.pt
 FT_W=runs/omniguard/finetuned/weights/best.pt
 if [[ -z "${SKIP_TRAIN:-}" ]]; then
   step "4/8 train baseline (real data only), $EPOCHS epochs"
-  omniguard finetune --data "$DATA/baseline.yaml" --base "$BASE_MODEL" --epochs "$EPOCHS" \
-    --imgsz "$IMGSZ" --batch "$BATCH" --device 0 --name baseline
+  have "$RUN_DIR/baseline.pt" || omniguard finetune --data "$DATA/baseline.yaml" --base "$BASE_MODEL" \
+    --epochs "$EPOCHS" --imgsz "$IMGSZ" --batch "$BATCH" --device 0 --name baseline
+  cp "$BASE_W" "$RUN_DIR/baseline.pt"
   step "4/8 train fine-tuned (real + augmented${OMNIVERSE_DIR:+ + Omniverse}), $EPOCHS epochs"
-  omniguard finetune --data "$DATA/finetune.yaml" --base "$BASE_MODEL" --epochs "$EPOCHS" \
-    --imgsz "$IMGSZ" --batch "$BATCH" --device 0 --name finetuned
+  have "$RUN_DIR/finetuned.pt" || omniguard finetune --data "$DATA/finetune.yaml" --base "$BASE_MODEL" \
+    --epochs "$EPOCHS" --imgsz "$IMGSZ" --batch "$BATCH" --device 0 --name finetuned
+  cp "$FT_W" "$RUN_DIR/finetuned.pt"
 fi
-cp "$BASE_W" "$RUN_DIR/baseline.pt"; cp "$FT_W" "$RUN_DIR/finetuned.pt"
+[[ -f "$BASE_W" && -f "$FT_W" ]] || { echo "missing trained weights ($BASE_W, $FT_W)"; exit 1; }
 
 step "5/8 image-level comparison on held-out test sets"
 for t in clean low_light occlusion; do
-  omniguard compare --data "$DATA/test_$t.yaml" --weights "$BASE_W" "$FT_W" \
+  have "$RUN_DIR/compare_$t.json" || omniguard compare --data "$DATA/test_$t.yaml" --weights "$BASE_W" "$FT_W" \
     --rare forklift no_vest no_helmet --imgsz "$IMGSZ" --device 0 --out "$RUN_DIR/compare_$t.json"
 done
 
 step "6/8 event-level eval through the pipeline"
-omniguard eval --config configs/runpod_eval.yaml --labels "$DATA/clips_full/labels.json" \
+have "$RUN_DIR/eval_detector.json" || omniguard eval --config configs/runpod_eval.yaml --labels "$DATA/clips_full/labels.json" \
   --weights "$BASE_W" "$FT_W" --no-vlm --no-reasoning --out "$RUN_DIR/eval_detector.json"
 if [[ -z "${SKIP_NIM:-}" ]]; then
-  omniguard eval --config configs/runpod_eval.yaml --labels "$DATA/clips_subset/labels.json" \
+  have "$RUN_DIR/eval_ablation.json" || omniguard eval --config configs/runpod_eval.yaml --labels "$DATA/clips_subset/labels.json" \
     --weights "$BASE_W" "$FT_W" --ablate-vlm --no-reasoning --out "$RUN_DIR/eval_ablation.json"
 fi
 
 step "7/8 TensorRT export + 4-stream benchmark"
 ENGINE_W="$FT_W"; ENGINE_KIND="pytorch fp16"
-if ENGINE=$(omniguard export-trt --weights "$FT_W" --imgsz "$IMGSZ" --batch 4 | tail -1) && [[ -f "$ENGINE" ]]; then
+ENGINE_FILE="${FT_W%.pt}.engine"
+if [[ -s "$ENGINE_FILE" ]]; then
+  ENGINE_W="$ENGINE_FILE"; ENGINE_KIND="tensorrt fp16"; echo "skip (already done): $ENGINE_FILE"
+elif ENGINE=$(omniguard export-trt --weights "$FT_W" --imgsz "$IMGSZ" --batch 4 | tail -1) && [[ -f "$ENGINE" ]]; then
   ENGINE_W="$ENGINE"; ENGINE_KIND="tensorrt fp16"
 else
   echo "TensorRT export failed; benchmarking the PyTorch model instead"
@@ -121,20 +134,20 @@ for i in 1 2 3 4; do
 done
 sleep 5
 
-omniguard bench --config configs/runpod_bench.yaml --weights "$ENGINE_W" --duration "$BENCH_SECONDS" \
+have "$RUN_DIR/bench_rtsp_yolo.json" || omniguard bench --config configs/runpod_bench.yaml --weights "$ENGINE_W" --duration "$BENCH_SECONDS" \
   --incident-log "$RUN_DIR/bench_yolo_incidents.jsonl" --out "$RUN_DIR/bench_rtsp_yolo.json"
 if [[ -z "${SKIP_NIM:-}" ]]; then
-  omniguard bench --config configs/runpod_bench.yaml --weights "$ENGINE_W" --duration "$BENCH_SECONDS" \
+  have "$RUN_DIR/bench_rtsp_full.json" || omniguard bench --config configs/runpod_bench.yaml --weights "$ENGINE_W" --duration "$BENCH_SECONDS" \
     --vlm --reasoning --incident-log "$RUN_DIR/bench_full_incidents.jsonl" --out "$RUN_DIR/bench_rtsp_full.json"
 fi
 cleanup; PIDS=()
-omniguard bench --config configs/runpod_bench.yaml --weights "$ENGINE_W" --duration 60 --max-throughput \
+have "$RUN_DIR/bench_files.json" || omniguard bench --config configs/runpod_bench.yaml --weights "$ENGINE_W" --duration 60 --max-throughput \
   --sources "$SRC" "$SRC" "$SRC" "$SRC" --incident-log "$RUN_DIR/bench_files_incidents.jsonl" \
   --out "$RUN_DIR/bench_files.json"
 
 step "8/8 report"
 python - "$RUN_DIR" "$BASE_W" "$FT_W" "$ENGINE_KIND" "$EPOCHS" "$BASE_MODEL" "$IMGSZ" <<'PY'
-import json, subprocess, sys, datetime
+import json, os, subprocess, sys, datetime
 from pathlib import Path
 run, base_w, ft_w, engine, epochs, base_model, imgsz = sys.argv[1:]
 import torch, ultralytics, yaml
@@ -150,8 +163,9 @@ meta = {
     "ultralytics": ultralytics.__version__, "engine": engine, "epochs": int(epochs), "base_model": base_model,
     "imgsz": int(imgsz), "baseline_weights": base_w, "finetuned_weights": ft_w,
     "split_sizes": prep["split_sizes"], "rare_classes": prep["rare_classes"],
-    "omniverse_used": prep["omniverse_used"], "vila_model": cfg["vlm"]["model"],
-    "nemotron_model": cfg["reasoning"]["model"],
+    "omniverse_used": prep["omniverse_used"],
+    "vila_model": os.environ.get("OMNIGUARD_VLM_MODEL") or cfg["vlm"]["model"],
+    "nemotron_model": os.environ.get("OMNIGUARD_REASONING_MODEL") or cfg["reasoning"]["model"],
 }
 Path(run, "meta.json").write_text(json.dumps(meta, indent=2))
 PY

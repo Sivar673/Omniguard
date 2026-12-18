@@ -58,7 +58,7 @@ def render(run_dir: str | Path) -> str:
           f"- Synthetic data: {'Omniverse Replicator scenes were included.' if meta.get('omniverse_used') else 'Omniverse was **not** used in this run (no Isaac Sim on the pod); only the OpenCV low-light/occlusion augmenter.'}",
           f"- Detector runtime: {meta.get('engine', '?')}, imgsz {meta.get('imgsz')}. "
           f"torch {meta.get('torch')}, CUDA {meta.get('cuda')}, ultralytics {meta.get('ultralytics')}.",
-          f"- VILA: `{meta.get('vila_model')}`; Nemotron: `{meta.get('nemotron_model')}` (hosted NIM).", ""]
+          f"- Vision-language verifier: `{meta.get('vila_model')}`; Nemotron: `{meta.get('nemotron_model')}` (hosted NIM).", ""]
 
     # Headline
     cmp = {k: _load(d, f"compare_{k}.json") for k in ("clean", "low_light", "occlusion")}
@@ -86,8 +86,8 @@ def render(run_dir: str | Path) -> str:
                 cells.append("n/a")
         L.append(f"| {cl} | " + " | ".join(cells) + " |")
 
-    for fname, title in (("eval_detector.json", "Event-level recall through the full pipeline (VILA off)"),
-                         ("eval_ablation.json", "Event-level ablation with VILA (subset of clips)")):
+    for fname, title in (("eval_detector.json", "Event-level recall through the full pipeline (VLM verifier off)"),
+                         ("eval_ablation.json", "Event-level ablation with the VLM verifier (subset of clips)")):
         e = _load(d, fname)
         L += ["", f"## {title}", ""]
         if not e:
@@ -107,7 +107,7 @@ def render(run_dir: str | Path) -> str:
             L.append(f"\nRecall change, last config vs first: {e['delta_recall_last_vs_first'] * 100:+.1f} pts.")
 
     L += ["", "## Throughput (4 concurrent streams)", "",
-          "| Setup | Streams | Per-stream FPS | Aggregate FPS | p95 latency | Dropped frames | VILA calls |",
+          "| Setup | Streams | Per-stream FPS | Aggregate FPS | p95 latency | Dropped frames | VLM calls |",
           "|---|---|---|---|---|---|---|",
           _bench_row("RTSP, YOLOv8 stage only", _load(d, "bench_rtsp_yolo.json")),
           _bench_row("RTSP, + VILA + Nemotron", _load(d, "bench_rtsp_full.json")),

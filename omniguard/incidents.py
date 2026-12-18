@@ -209,8 +209,31 @@ class IncidentReasoner:
                     messages.append({"role": "tool", "tool_call_id": c.get("id", ""),
                                      "content": json.dumps(result, default=str)})
         except Exception as e:
-            log.warning("Nemotron reasoning failed for %s: %s; using fallback", inc.id, e)
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if status in (400, 422):
+                # Some hosted models reject `tools`; ask for the same JSON in one shot instead.
+                try:
+                    return self._summarize_no_tools(inc, interim)
+                except Exception as e2:
+                    log.warning("Nemotron (no-tools) failed for %s: %s; using fallback", inc.id, e2)
+            else:
+                log.warning("Nemotron reasoning failed for %s: %s; using fallback", inc.id, e)
         return self._fallback(inc)
+
+    def _summarize_no_tools(self, inc: Incident, interim: bool) -> Incident:
+        prompt = ("New incident:\n" + self._overview(inc, interim) + "\nObservations:\n"
+                  + json.dumps(self._tool(inc, "get_observations", {"limit": 20}), default=str)
+                  + "\nRecent incidents on this stream:\n"
+                  + json.dumps(self._tool(inc, "get_recent_incidents", {"minutes": 30}), default=str)
+                  + '\nReply with JSON only: {"title": str, "severity": "low|medium|high|critical", '
+                  '"summary": str, "recommended_action": str, "false_positive": bool}')
+        msg = self.client.chat([{"role": "system", "content": _SYSTEM.replace(
+            "- Finish by calling file_incident exactly once.", "")}, {"role": "user", "content": prompt}],
+            temperature=self.cfg.temperature, max_tokens=2048)
+        data = extract_json(msg.get("content"))
+        if not data or "summary" not in data:
+            raise ValueError("no JSON incident in reply")
+        return self._apply(inc, data)
 
     def _apply(self, inc: Incident, data: dict) -> Incident:
         inc.title = str(data.get("title") or inc.kind)[:120]

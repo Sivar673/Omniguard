@@ -112,7 +112,7 @@ def cmd_eval(a) -> int:
             # except via false_positive flags; --no-reasoning makes eval cheaper and deterministic.
             cfg.reasoning.enabled = not a.no_reasoning
             rep = evaluate(cfg, det, a.labels, vlm=vlm, stride=a.stride, tol=a.tolerance)
-            results[f"{w} | vila={'on' if use_vlm else 'off'}"] = rep
+            results[f"{w} | vlm={'on' if use_vlm else 'off'}"] = rep
     keys = list(results)
     if len(keys) >= 2 and results[keys[0]]["recall"] is not None and results[keys[-1]]["recall"] is not None:
         results["delta_recall_last_vs_first"] = round(results[keys[-1]]["recall"] - results[keys[0]]["recall"], 4)
@@ -208,8 +208,20 @@ def cmd_report(a) -> int:
     return 0
 
 
+VLM_CANDIDATES = ["nvidia/nemotron-nano-12b-v2-vl", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+                  "nvidia/llama-3.1-nemotron-nano-vl-8b-v1", "nvidia/vila"]
+REASONING_CANDIDATES = ["nvidia/nemotron-3-nano-30b-a3b", "nvidia/nemotron-3-super-120b-a12b",
+                        "nvidia/llama-3.3-nemotron-super-49b-v1.5", "nvidia/nvidia-nemotron-nano-9b-v2",
+                        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "nvidia/nemotron-3-ultra-550b-a55b"]
+NIM_CHAT = "https://integrate.api.nvidia.com/v1/chat/completions"
+
+
 def cmd_check_nim(a) -> int:
-    """Send one tiny request to VILA and Nemotron so a bad API key fails before any GPU time is spent."""
+    """Find a working VL model and a working Nemotron model before any GPU time is spent.
+
+    Tries the configured model first, then known alternatives (hosted model IDs get retired).
+    With --write-env, writes OMNIGUARD_* overrides for the models that answered.
+    """
     import base64
 
     import cv2
@@ -219,21 +231,39 @@ def cmd_check_nim(a) -> int:
     from .vlm import image_message
 
     cfg = load_config(a.config)
-    ok = True
     img = np.full((64, 64, 3), 128, np.uint8)
+    cv2.putText(img, "OK", (8, 44), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 2)
     b64 = base64.b64encode(cv2.imencode(".jpg", img)[1].tobytes()).decode()
-    checks = [("VILA", cfg.vlm.endpoint, cfg.vlm.model, cfg.vlm.api_key_env,
-               image_message("Describe this image in three words.", [b64])),
-              ("Nemotron", cfg.reasoning.endpoint, cfg.reasoning.model, cfg.reasoning.api_key_env,
-               [{"role": "user", "content": "Reply with the single word OK."}])]
-    for name, ep, model, env, msgs in checks:
-        try:
-            msg = OpenAICompatClient(ep, model, env, timeout_s=60, max_retries=2).chat(msgs, max_tokens=256)
-            print(f"[ok] {name} ({model}): {str(msg.get('content'))[:80]!r}")
-        except Exception as e:
-            ok = False
-            print(f"[FAIL] {name} ({model}) at {ep}: {e}")
-    return 0 if ok else 1
+
+    def first_working(name, configured, candidates, msgs):
+        tried = [configured] + [c for c in candidates if c[1] != configured[1]]
+        for ep, model in tried:
+            try:
+                msg = OpenAICompatClient(ep, model, cfg.vlm.api_key_env, timeout_s=90, max_retries=1).chat(
+                    msgs, max_tokens=512)
+                print(f"[ok]   {name}: {model}  -> {str(msg.get('content'))[:60]!r}")
+                return ep, model
+            except Exception as e:
+                print(f"[skip] {name}: {model}: {str(e)[:120]}")
+        return None
+
+    vlm = first_working("VLM", (cfg.vlm.endpoint, cfg.vlm.model), [(NIM_CHAT, m) for m in VLM_CANDIDATES],
+                        image_message("What text is in this image? Answer in one word.", [b64]))
+    rsn = first_working("Nemotron", (cfg.reasoning.endpoint, cfg.reasoning.model),
+                        [(NIM_CHAT, m) for m in REASONING_CANDIDATES],
+                        [{"role": "user", "content": "Reply with the single word OK."}])
+    if a.write_env:
+        lines = []
+        if vlm:
+            lines += [f"export OMNIGUARD_VLM_ENDPOINT={vlm[0]}", f"export OMNIGUARD_VLM_MODEL={vlm[1]}"]
+        if rsn:
+            lines += [f"export OMNIGUARD_REASONING_ENDPOINT={rsn[0]}", f"export OMNIGUARD_REASONING_MODEL={rsn[1]}"]
+        Path(a.write_env).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.write_env).write_text("\n".join(lines) + "\n")
+    if not (vlm and rsn):
+        print("No working model found for:", ", ".join(n for n, r in (("VLM", vlm), ("Nemotron", rsn)) if not r))
+        return 1
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -329,8 +359,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--out", default="docs/RESULTS.md")
     s.set_defaults(fn=cmd_report)
 
-    s = sub.add_parser("check-nim", help="verify the API key works for VILA and Nemotron")
+    s = sub.add_parser("check-nim", help="find working VL and Nemotron models for your API key")
     s.add_argument("--config", default="configs/default.yaml")
+    s.add_argument("--write-env", help="write OMNIGUARD_* model overrides to this file")
     s.set_defaults(fn=cmd_check_nim)
 
     a = p.parse_args(argv)

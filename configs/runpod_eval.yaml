@@ -9,9 +9,9 @@ rules:
   hits: 5
 vlm:
   enabled: true
-  endpoint: https://ai.api.nvidia.com/v1/vlm/nvidia/vila
-  model: nvidia/vila
-  clip_frames: 6
+  endpoint: https://integrate.api.nvidia.com/v1/chat/completions
+  model: nvidia/nemotron-nano-12b-v2-vl
+  clip_frames: 4
   clip_seconds: 3.0
 reasoning:
   enabled: false

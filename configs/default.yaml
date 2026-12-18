@@ -29,13 +29,13 @@ rules:
   window: 8
   hits: 5
 
-vlm:   # NVIDIA VILA via NIM, called only for flagged event clips
+vlm:   # vision-language verifier via NIM (hosted VILA is retired; self-hosted VILA NIM also works), only for flagged event clips
   enabled: true
-  endpoint: https://ai.api.nvidia.com/v1/vlm/nvidia/vila
+  endpoint: https://integrate.api.nvidia.com/v1/chat/completions
   # self-hosted NIM: endpoint: http://localhost:8001/v1/chat/completions
-  model: nvidia/vila
+  model: nvidia/nemotron-nano-12b-v2-vl
   api_key_env: NVIDIA_API_KEY
-  clip_frames: 6
+  clip_frames: 4
   clip_seconds: 3.0
   verify_cooldown_s: 10
 

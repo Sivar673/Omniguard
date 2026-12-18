@@ -67,7 +67,7 @@ In RunPod, **Stop** and then **Terminate** the pod. A stopped pod with a volume 
 ## If something goes wrong
 
 - **`NVIDIA_API_KEY is not set`**: run the `export NVIDIA_API_KEY=...` line again in the same terminal, then rerun.
-- **`[FAIL] VILA` or `[FAIL] Nemotron`**: the key is wrong, or that model isn't available to your account.
+- **`No working model found`**: the key is wrong, or none of the known model IDs is available to your account. The log lists every model it tried.
   You can still measure everything else with `SKIP_NIM=1 bash scripts/runpod/run_all.sh`.
 - **Out of GPU memory during training**: rerun with `BATCH=16`.
 - **Want it faster or cheaper**: `EPOCHS=30 BENCH_SECONDS=90 bash scripts/runpod/run_all.sh`.

@@ -30,7 +30,7 @@ def test_lossless_file_ingest(tmp_path):
 
 def test_default_config_loads():
     cfg = load_config("configs/default.yaml")
-    assert len(cfg.streams) == 4 and cfg.vlm.model == "nvidia/vila"
+    assert len(cfg.streams) == 4 and cfg.vlm.model == "nvidia/nemotron-nano-12b-v2-vl"
 
 
 def test_cli_help():
