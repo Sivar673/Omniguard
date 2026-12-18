@@ -75,18 +75,37 @@ PREP_ARGS=(--out "$DATA" --aug-copies "$AUG_COPIES" --vlm-subset "$VLM_SUBSET")
 [[ -f "$DATA/prep.json" ]] || omniguard prepare-ppe "${PREP_ARGS[@]}"
 cp "$DATA/prep.json" "$RUN_DIR/prep.json"
 
-BASE_W=runs/omniguard/baseline/weights/best.pt
-FT_W=runs/omniguard/finetuned/weights/best.pt
+# Ultralytics may save under runs/omniguard/<name> or runs/detect/runs/omniguard/<name> depending on version.
+find_best() {
+  local p
+  for p in "runs/omniguard/$1/weights/best.pt" "runs/detect/runs/omniguard/$1/weights/best.pt"; do
+    [[ -f "$p" ]] && { echo "$p"; return 0; }
+  done
+  find runs -path "*omniguard/$1/weights/best.pt" 2>/dev/null | head -1
+}
+train_one() {  # name data-yaml label
+  local name=$1 data=$2 out="$RUN_DIR/$1.pt" found
+  step "4/8 train $name ($3), $EPOCHS epochs"
+  if have "$out"; then return 0; fi
+  found=$(find_best "$name")
+  if [[ -n "$found" && -z "${RETRAIN:-}" ]]; then
+    echo "found finished weights at $found; reusing (set RETRAIN=1 to train again)"
+  else
+    omniguard finetune --data "$data" --base "$BASE_MODEL" --epochs "$EPOCHS" \
+      --imgsz "$IMGSZ" --batch "$BATCH" --device 0 --name "$name"
+    found=$(find_best "$name")
+  fi
+  [[ -n "$found" ]] || { echo "could not find best.pt for $name under runs/"; exit 1; }
+  cp "$found" "$out"
+}
 if [[ -z "${SKIP_TRAIN:-}" ]]; then
-  step "4/8 train baseline (real data only), $EPOCHS epochs"
-  have "$RUN_DIR/baseline.pt" || omniguard finetune --data "$DATA/baseline.yaml" --base "$BASE_MODEL" \
-    --epochs "$EPOCHS" --imgsz "$IMGSZ" --batch "$BATCH" --device 0 --name baseline
-  cp "$BASE_W" "$RUN_DIR/baseline.pt"
-  step "4/8 train fine-tuned (real + augmented${OMNIVERSE_DIR:+ + Omniverse}), $EPOCHS epochs"
-  have "$RUN_DIR/finetuned.pt" || omniguard finetune --data "$DATA/finetune.yaml" --base "$BASE_MODEL" \
-    --epochs "$EPOCHS" --imgsz "$IMGSZ" --batch "$BATCH" --device 0 --name finetuned
-  cp "$FT_W" "$RUN_DIR/finetuned.pt"
+  train_one baseline "$DATA/baseline.yaml" "real data only"
+  train_one finetuned "$DATA/finetune.yaml" "real + augmented${OMNIVERSE_DIR:+ + Omniverse}"
+else
+  for n in baseline finetuned; do [[ -f "$RUN_DIR/$n.pt" ]] || cp "$(find_best $n)" "$RUN_DIR/$n.pt"; done
 fi
+BASE_W="$RUN_DIR/baseline.pt"
+FT_W="$RUN_DIR/finetuned.pt"
 [[ -f "$BASE_W" && -f "$FT_W" ]] || { echo "missing trained weights ($BASE_W, $FT_W)"; exit 1; }
 
 step "5/8 image-level comparison on held-out test sets"
@@ -171,7 +190,7 @@ Path(run, "meta.json").write_text(json.dumps(meta, indent=2))
 PY
 omniguard report --run-dir "$RUN_DIR" --out docs/RESULTS.md
 cp docs/RESULTS.md "$RUN_DIR/RESULTS.md"
-(cd "$RUN_DIR" && zip -q -r "$ROOT/outputs/omniguard_results.zip" . -x '*.pt')
+(cd "$RUN_DIR" && zip -q -r "$ROOT/outputs/omniguard_results.zip" . -x '*.pt' '*.engine')
 step "done"
 echo "Results:  $ROOT/docs/RESULTS.md"
 echo "Bundle:   $ROOT/outputs/omniguard_results.zip  (download this and send it back)"

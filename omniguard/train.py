@@ -35,13 +35,16 @@ def finetune(data_yaml: str, base: str = "yolov8s.pt", epochs: int = 80, imgsz: 
     from ultralytics import YOLO
 
     model = YOLO(base)
+    # Newer Ultralytics nests relative project dirs under runs/<task>/; an absolute path avoids that.
+    project = str(Path(project).resolve())
     model.train(
         data=data_yaml, epochs=epochs, imgsz=imgsz, batch=batch, device=device, project=project, name=name,
         # Photometric aug complements the synthetic low-light data; mosaic/erasing help with occlusion.
         hsv_v=0.5, hsv_s=0.6, erasing=0.4, mosaic=1.0, close_mosaic=10, patience=20, cos_lr=True,
         **({"exist_ok": True, "seed": 0, "deterministic": True} | overrides),
     )
-    best = Path(project) / name / "weights" / "best.pt"
+    save_dir = getattr(getattr(model, "trainer", None), "save_dir", None)
+    best = Path(save_dir or Path(project) / name) / "weights" / "best.pt"
     log.info("best checkpoint: %s", best)
     return str(best)
 
